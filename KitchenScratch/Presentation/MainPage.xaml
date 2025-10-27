@@ -1,4 +1,4 @@
-﻿<Page x:Class="KitchenScratch.Presentation.MainPage"
+<Page x:Class="KitchenScratch.Presentation.MainPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:local="using:KitchenScratch.Presentation"
@@ -16,16 +16,46 @@
       <utu:NavigationBar Content="{Binding Title}" />
 
       <StackPanel Grid.Row="1"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            Spacing="16">
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Spacing="16"
+                  Padding="24"
+                  Width="300">
+
+        <!-- Existing Controls -->
         <TextBox Text="{Binding Name, Mode=TwoWay}"
-            PlaceholderText="Enter your name:" />
+                 PlaceholderText="Enter your name:" />
         <Button Content="Go to Second Page"
-            AutomationProperties.AutomationId="SecondPageButton"
-            Command="{Binding GoToSecond}" />
+                AutomationProperties.AutomationId="SecondPageButton"
+                Command="{Binding GoToSecond}"
+                HorizontalAlignment="Stretch"/>
+
+        <!-- New controls for auth test -->
+        <Border Background="{ThemeResource SystemChromeLowColor}"
+                CornerRadius="4"
+                Padding="12"
+                Margin="0,12">
+            <StackPanel Spacing="12">
+                <TextBlock Text="Authenticated API Test"
+                           FontSize="18"
+                           FontWeight="SemiBold"
+                           HorizontalAlignment="Center"/>
+                <Button Content="Get My Profile"
+                        Command="{Binding GetProfile}"
+                        HorizontalAlignment="Stretch"
+                        Style="{ThemeResource AccentButtonStyle}"/>
+                <TextBlock Text="{Binding ProfileInfo}"
+                           TextWrapping="Wrap"
+                           HorizontalAlignment="Center"
+                           MinHeight="40"
+                           AutomationProperties.AutomationId="ProfileInfoTextBlock"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Existing Logout Button -->
         <Button Content="Logout"
-            Command="{Binding Logout}" />
+                Command="{Binding Logout}"
+                HorizontalAlignment="Stretch"/>
       </StackPanel>
     </Grid>
   </ScrollViewer>

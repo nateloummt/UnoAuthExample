@@ -1,4 +1,6 @@
 using Uno.Resizetizer;
+using System.Net.Http.Json;
+using KitchenScratch.Client;
 
 namespace KitchenScratch;
 
@@ -68,50 +70,125 @@ public partial class App : Application
                 // DelegatingHandler will be automatically injected
                 services.AddTransient<DelegatingHandler, DebugHttpHandler>();
 #endif
-
+                services.AddKiotaClient<KitchenScratchClient>(
+                    context,
+                    options: new EndpointOptions { Url = "http://localhost:5038" }
+                );
 })
                 .UseAuthentication(auth =>
-    auth.AddCustom(custom =>
-            custom
-                .Login((sp, dispatcher, credentials, cancellationToken) =>
-                {
-                    // TODO: Write code to process credentials that are passed into the LoginAsync method
-                    if (credentials?.TryGetValue(nameof(LoginModel.Username), out var username) ?? false &&
-                        !username.IsNullOrEmpty())
-                    {
-                        // Return IDictionary containing any tokens used by service calls or in the app
-                        credentials ??= new Dictionary<string, string>();
-                        credentials[TokenCacheExtensions.AccessTokenKey] = "SampleToken";
-                        credentials[TokenCacheExtensions.RefreshTokenKey] = "RefreshToken";
-                        credentials["Expiry"] = DateTime.Now.AddMinutes(5).ToString("g");
-                        return ValueTask.FromResult<IDictionary<string, string>?>(credentials);
-                    }
+                    auth.AddCustom(custom =>
+                        custom
+                            .Login(async (sp, dispatcher, credentials, cancellationToken) =>
+                            {
+                                var logger = sp.GetRequiredService<ILogger<App>>();
 
-                    // Return null/default to fail the LoginAsync method
-                    return ValueTask.FromResult<IDictionary<string, string>?>(default);
-                })
-                .Refresh((sp, tokenDictionary, cancellationToken) =>
-                {
-                    // TODO: Write code to refresh tokens using the currently stored tokens
-                    if ((tokenDictionary?.TryGetValue(TokenCacheExtensions.RefreshTokenKey, out var refreshToken) ?? false) &&
-                        !refreshToken.IsNullOrEmpty() &&
-                        (tokenDictionary?.TryGetValue("Expiry", out var expiry) ?? false) &&
-                        DateTime.TryParse(expiry, out var tokenExpiry) &&
-                        tokenExpiry > DateTime.Now)
-                    {
-                        // Return IDictionary containing any tokens used by service calls or in the app
-                        tokenDictionary ??= new Dictionary<string, string>();
-                        tokenDictionary[TokenCacheExtensions.AccessTokenKey] = "NewSampleToken";
-                        tokenDictionary["Expiry"] = DateTime.Now.AddMinutes(5).ToString("g");
-                        return ValueTask.FromResult<IDictionary<string, string>?>(tokenDictionary);
-                    }
+                                // We need an HttpClient to call the server
+                                var httpClientFactory = sp.GetRequiredService<IHttpClientFactory>();
 
-                    // Return null/default to fail the Refresh method
-                    return ValueTask.FromResult<IDictionary<string, string>?>(default);
-                }), name: "CustomAuth")
+                                var httpClient = httpClientFactory.CreateClient("Default");
+
+                                // Get email and password from credentials
+                                if (!(credentials?.TryGetValue("Username", out var email) ?? false) ||
+                                    !(credentials?.TryGetValue("Password", out var password) ?? false))
+                                {
+                                    logger.Log(LogLevel.Information, "Could not find email or password, but found these values: {Values}", string.Join(", ", credentials.Keys));
+                                    // Not enough info to log in
+                                    return default;
+                                }
+
+                                logger.Log(LogLevel.Information, "Found email and password");
+                                var loginRequest = new { Email = email, Password = password };
+
+                                try
+                                {
+                                    // Call your Blazor server's API
+                                    var response = await httpClient.PostAsJsonAsync("api/authentication/login", loginRequest, cancellationToken);
+
+                                    if (response.IsSuccessStatusCode)
+                                    {
+                                        logger.Log(LogLevel.Information, "Successfully sent login request");
+
+                                        // Read the tokens from the response
+                                        var tokenResponse = await response.Content.ReadFromJsonAsync<TokenResponse>(cancellationToken: cancellationToken);
+                                        if (tokenResponse is null)
+                                        {
+                                            return default; // Failed to parse
+                                        }
+
+                                        // Return the dictionary of tokens for the Uno auth framework to store
+                                        return new Dictionary<string, string>
+                                        {
+                                            [TokenCacheExtensions.AccessTokenKey] = tokenResponse.AccessToken,
+                                            [TokenCacheExtensions.RefreshTokenKey] = tokenResponse.RefreshToken,
+                                            ["Expiry"] = tokenResponse.Expiry.ToString("o") // Use ISO 8601 format
+                                        };
+                                    }
+                                    else {
+                                        logger.Log(LogLevel.Error, "Failed to send login request; response was {Response}", response.StatusCode);
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    logger.Log(LogLevel.Error, "Failed to send login request {Message} {Type}", ex.Message, ex.GetType().Name);
+                                    // Log the exception (using sp.GetRequiredService<ILogger>())
+                                    return default;
+                                }
+
+                                // Return null/default to fail the LoginAsync method
+                                return default;
+                            })
+                            .Refresh(async (sp, tokenDictionary, cancellationToken) =>
+                            {
+                                var httpClientFactory = sp.GetRequiredService<IHttpClientFactory>();
+                                var httpClient = httpClientFactory.CreateClient("Default");
+
+                                if (!(tokenDictionary?.TryGetValue(TokenCacheExtensions.RefreshTokenKey, out var refreshToken) ?? false))
+                                {
+                                    // No refresh token available
+                                    return default;
+                                }
+
+                                var refreshRequest = new { RefreshToken = refreshToken };
+
+                                try
+                                {
+                                    // Call your Blazor server's API
+                                    var response = await httpClient.PostAsJsonAsync("api/authentication/refresh", refreshRequest, cancellationToken);
+
+                                    if (response.IsSuccessStatusCode)
+                                    {
+                                        var tokenResponse = await response.Content.ReadFromJsonAsync<TokenResponse>(cancellationToken: cancellationToken);
+                                        if (tokenResponse is null)
+                                        {
+                                            return default;
+                                        }
+
+                                        // Return the new tokens
+                                        return new Dictionary<string, string>
+                                        {
+                                            [TokenCacheExtensions.AccessTokenKey] = tokenResponse.AccessToken,
+                                            [TokenCacheExtensions.RefreshTokenKey] = tokenResponse.RefreshToken,
+                                            ["Expiry"] = tokenResponse.Expiry.ToString("o")
+                                        };
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    // Log the exception
+                                    return default;
+                                }
+
+                                // Return null/default to fail the Refresh method
+                                return default;
+                            })
+                    , name: "CustomAuth")
                 )
                 .ConfigureServices((context, services) =>
                 {
+                    services.AddHttpClient("Default", client =>
+                    {
+                        client.BaseAddress = new Uri("http://localhost:5038");
+                    });
                     // TODO: Register your services
                     //services.AddSingleton<IMyService, MyService>();
                 })
